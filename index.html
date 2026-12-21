@@ -1,0 +1,124 @@
+<!doctype html><meta charset="utf-8"><title>Jarvis</title><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+*{box-sizing:border-box;margin:0}
+body{min-height:100vh;background:radial-gradient(circle at 50% 30%,#0b3150,#030a14 70%);color:#bfefff;font:16px sans-serif;padding:16px;display:grid;gap:12px;grid-template:auto 1fr auto/1fr 1.4fr 1fr}
+header{grid-column:1/-1;text-align:center;font-size:28px;color:#6fe3ff}
+section{border:1px solid #1d7fa8;background:#06182acc;padding:14px;box-shadow:inset 0 0 24px #0a5a7a55;overflow:hidden}
+h2{font-size:14px;color:#4fc8ee;border-bottom:1px solid #14506c;padding-bottom:6px;margin-bottom:10px;font-weight:400}
+.col{display:grid;gap:12px;grid-template-rows:1fr 1fr;min-height:0}
+.big{font-size:38px;color:#fff}
+#core{display:grid;place-items:center;position:relative}
+.ring{position:absolute;width:min(34vw,62vh);aspect-ratio:1;border-radius:50%;border:2px dashed #2bd4ff;animation:s 24s linear infinite}
+.ring.b{width:min(29vw,53vh);border:6px double #1b8fc0;border-left-color:transparent;animation-duration:12s;animation-direction:reverse}
+@keyframes s{to{transform:rotate(360deg)}}
+h1{font-size:48px;letter-spacing:12px;text-shadow:0 0 18px #2bd4ff;font-weight:300;text-align:center}
+#status{font-size:16px;letter-spacing:0;margin-top:8px}
+footer{grid-column:1/-1;display:flex;gap:12px;justify-content:center}
+button{background:#08304a;color:#cff5ff;border:1px solid #2bd4ff;padding:14px 40px;font-size:18px;border-radius:30px}
+p{margin:6px 0}
+</style>
+<header id="clock"></header>
+<style>.col:first-of-type{grid-template-rows:1fr}</style>
+<div class="col">
+ <section><h2>Most recently played</h2><div class="big" id="game" style="font-size:26px">--</div><input id="set" placeholder="Type a game, press Enter" style="width:100%;margin-top:10px;padding:8px;background:#08304a;color:#fff;border:1px solid #1d7fa8"></section>
+</div>
+<section id="core"><div class="ring"></div><div class="ring b"></div><div><h1>JARVIS</h1><h1 id="status">Offline</h1></div></section>
+<div class="col">
+ <section><h2>Conversation</h2><p id="heard"></p><p id="reply">Press Start, then say "Jarvis".</p></section>
+ <section><h2>Try saying</h2><p>Jarvis, I am playing Beat Saber</p><p>Jarvis, what game did I play?</p><p>Jarvis, what time is it?</p><p>Hello Jarvis</p><p>Jarvis, when is Christmas?</p><p>Jarvis, when is Halloween?</p><p>Thank you Jarvis</p><p>Jarvis, open YouTube</p><p>Jarvis, open music</p><p>Jarvis, stop listening</p></section>
+</div>
+<footer><button id="go" onclick="start()">Start listening</button><button onclick="stop()">Stop</button><button onclick="window.open('https://www.youtube.com','_blank','noopener')">YouTube</button><button onclick="window.open('https://open.spotify.com','_blank','noopener')">Spotify</button></footer>
+<style>@media(max-width:800px){body{display:flex;flex-direction:column}#core{min-height:320px}}</style>
+<script src="https://cdn.jsdelivr.net/npm/vosk-browser@0.0.8/dist/vosk.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/sam-js@0.3.1/dist/samjs.min.js"></script>
+<script>
+const MODEL='https://ccoreilly.github.io/vosk-browser/models/vosk-model-small-en-us-0.15.tar.gz';
+const $=i=>document.getElementById(i), status=t=>$('status').textContent=t;
+let model,rec,ctx,stream,node,speaking=false,until=0,game='';
+try{game=localStorage.getItem('game')||''}catch(e){}
+function setGame(g){game=g;$('game').textContent=g||'Not set yet';try{localStorage.setItem('game',g)}catch(e){}}
+setGame(game);
+$('set').onkeydown=e=>{if(e.key==='Enter'){setGame(e.target.value.trim());e.target.value=''}};
+setInterval(()=>$('clock').textContent=new Date().toLocaleString([],{weekday:'long',month:'long',day:'numeric',hour:'numeric',minute:'2-digit'}),1000);
+
+const VOICE='en_GB-alan-medium';
+let voice=null,loading=false;
+async function loadVoice(){
+  if(voice||loading)return; loading=true;
+  try{
+    const v=await import('https://cdn.jsdelivr.net/npm/@diffusionstudio/vits-web@1.0.3/+esm');
+    await v.download(VOICE); voice=v; say('My new voice is ready.');
+  }catch(e){console.warn(e);$('reply').textContent='The British voice did not load, so I am using the basic one.'}
+  loading=false;
+}
+async function say(text){
+  $('reply').textContent=text; speaking=true; status('Speaking');
+  const done=()=>setTimeout(()=>{speaking=false;status(stream?'Listening':'Offline')},500);
+  if(voice)try{
+    const wav=await voice.predict({text,voiceId:VOICE});
+    const src=ctx.createBufferSource();
+    src.buffer=await ctx.decodeAudioData(await wav.arrayBuffer());
+    src.connect(ctx.destination); src.onended=done; src.start(); return;
+  }catch(e){console.warn(e)}
+  const s=window.speechSynthesis;
+  if(s&&s.getVoices().length){const u=new SpeechSynthesisUtterance(text);u.lang='en-GB';u.pitch=.85;u.onend=u.onerror=done;s.speak(u);return}
+  try{await new SamJs({speed:78,pitch:72}).speak(text)}catch(e){console.warn(e)}
+  done();
+}
+function holiday(name,month,day){
+  const now=new Date(), today=new Date(now.getFullYear(),now.getMonth(),now.getDate());
+  let d=new Date(now.getFullYear(),month,day); if(d<today)d.setFullYear(d.getFullYear()+1);
+  const n=Math.round((d-today)/864e5), date=d.toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric',year:'numeric'});
+  return n===0?name+' is today!':name+' is on '+date+', '+n+(n===1?' day':' days')+' from now.';
+}
+function openSite(name,url){
+  const w=window.open(url,'_blank');
+  if(w){w.opener=null;return say('Opening '+name+'.')}
+  say('The browser blocked me. Press the '+name+' button.');
+}
+function handle(text){
+  const m=/\bjarvis\b/.exec(text), follow=Date.now()<until;
+  if(!m&&!follow)return;
+  const cmd=m?(text.slice(m.index+6).trim()||text.slice(0,m.index).trim()):text.trim();
+  $('heard').textContent=text; until=cmd?0:Date.now()+10000;
+  const has=r=>r.test(cmd), playing=/\b(?:i am|i'm) playing (.+)/.exec(cmd);
+  if(!cmd)return say('Yes?');
+  if(playing){setGame(playing[1].replace(/\b\w/g,c=>c.toUpperCase()));return say('Noted. You are playing '+game+'.')}
+  if(has(/\byou ?tube\b|\bvideos?\b/))return openSite('YouTube','https://www.youtube.com');
+  if(has(/\bspot ?if|\bmusic\b/))return openSite('Spotify','https://open.spotify.com');
+  if(has(/\bchristmas\b/))return say(holiday('Christmas',11,25));
+  if(has(/\bhalloween\b/))return say(holiday('Halloween',9,31));
+  if(has(/\bthank(s| you)\b/))return say('You are very welcome.');
+  if(has(/\b(game|played)\b/))return say(game?'You last told me you were playing '+game+'.':'You have not told me a game yet.');
+  if(has(/\btime\b/))return say('It is '+new Date().toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'}));
+  if(has(/\b(date|day)\b/))return say('Today is '+new Date().toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'}));
+  if(has(/\b(stop listening|goodbye)\b/)){stop();return say('Going offline. Goodbye.')}
+  if(has(/\b(hello|hi|hey)\b/))return say('Hello. How can I help?');
+  say('I can tell you your last game, the time, or the date.');
+}
+async function start(){
+  if(stream)return; $('go').disabled=true;
+  try{
+    ctx=ctx||new AudioContext(); await ctx.resume();
+    status('Asking for mic');
+    const mic=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,channelCount:1}});
+    try{
+      status('Loading voice (40 MB)');
+      model=model||await Vosk.createModel(MODEL);
+    }catch(e){mic.getTracks().forEach(t=>t.stop());throw e}
+    stream=mic;
+    rec=new model.KaldiRecognizer(ctx.sampleRate);
+    rec.on('result',m=>{if(!speaking&&m.result.text)handle(m.result.text)});
+    node=ctx.createScriptProcessor(4096,1,1);
+    node.onaudioprocess=e=>{if(!speaking&&stream)try{rec.acceptWaveform(e.inputBuffer)}catch(x){console.warn(x)}};
+    ctx.createMediaStreamSource(stream).connect(node); node.connect(ctx.destination);
+    say('Jarvis online.'); loadVoice();
+  }catch(e){status('Offline');$('reply').textContent='Could not start: '+(e.message||e)+'. Check mic permission and internet, then press Start again.'}
+  $('go').disabled=false;
+}
+function stop(){
+  if(!stream)return;
+  stream.getTracks().forEach(t=>t.stop()); node.disconnect(); rec.remove();
+  stream=null; status('Offline');
+}
+</script>
